@@ -74,6 +74,11 @@ server {
   location ~ ^/(ar/)?projects/diyari-irqah-residential$ {
     return 301 /$1projects/diyari-al-arid-residential;
   }
+  # Hana Al Saif: the project's own name; it is in Dammam, not Riyadh (owner,
+  # 2027-01-01). Same release order as above.
+  location ~ ^/(ar/)?projects/contemporary-duplex-villa-riyadh$ {
+    return 301 /$1projects/hana-al-saif-dammam;
+  }
 
   # Placeholder content that is still published in the CMS but excluded from
   # the site (src/app/core/data/excluded-content.ts): a real 404, so search

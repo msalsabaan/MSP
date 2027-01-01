@@ -33,6 +33,11 @@ test('the retired Diyari address answers 301 to the new one, in English and Arab
   assert.deepEqual(answer('/ar/projects/diyari-irqah-residential'), { status: 301, location: '/ar/projects/diyari-al-arid-residential' });
 });
 
+test('the retired duplex villa address answers 301 to Hana Al Saif, in English and Arabic', () => {
+  assert.deepEqual(answer('/projects/contemporary-duplex-villa-riyadh'), { status: 301, location: '/projects/hana-al-saif-dammam' });
+  assert.deepEqual(answer('/ar/projects/contemporary-duplex-villa-riyadh'), { status: 301, location: '/ar/projects/hana-al-saif-dammam' });
+});
+
 test('one hop: no destination is itself redirected', () => {
   for (const rule of rules) for (const prefix of ['', 'ar/']) assert.equal(answer(rule.to.replace('$1', prefix)), null, rule.to);
 });

@@ -31,6 +31,7 @@ describe('Public routes', () => {
       for (const [from, to] of [
         ['sbc-commercial-office', 'SBC'],
         ['diyari-irqah-residential', 'diyari-al-arid-residential'],
+        ['contemporary-duplex-villa-riyadh', 'hana-al-saif-dammam'],
       ]) {
         const retired = children.findIndex((route) => route.path === `projects/${from}`);
         // Absolute and in the same language: a relative target ends on a missing page

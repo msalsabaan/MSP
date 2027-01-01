@@ -34,7 +34,7 @@ export const COVER_RATIOS: Readonly<Record<string, number>> = {
   'private-residential-villa-wood-accents': 1.3403,
   'private-residential-villa-stone-facade': 1.3386,
   'private-residential-villa-monochrome': 1.3333,
-  'contemporary-duplex-villa-riyadh': 1.3333,
+  'hana-al-saif-dammam': 1.3333,
   'contemporary-private-villa-riyadh': 1.3333,
   'private-residential-villa-glass-facade': 1.7902,
   'private-villa-interior-design': 1.784,

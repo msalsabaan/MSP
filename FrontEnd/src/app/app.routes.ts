@@ -19,6 +19,7 @@ import { langGuard } from './core/services/translation.service';
 const RETIRED_PROJECTS: Readonly<Record<string, string>> = {
   'sbc-commercial-office': 'SBC',
   'diyari-irqah-residential': 'diyari-al-arid-residential',
+  'contemporary-duplex-villa-riyadh': 'hana-al-saif-dammam',
 };
 const retiredProjects = (prefix: '' | '/ar'): Routes =>
   Object.entries(RETIRED_PROJECTS).map(([from, to]) => ({
