@@ -8,6 +8,25 @@ import { Role } from './core/enums/role.enum';
 import { langGuard } from './core/services/translation.service';
 
 /** Public site pages, mounted once per language edition (English at `/`, Arabic at `/ar`). */
+/**
+ * Retired project addresses → the project's current slug, for navigation inside
+ * the app. The real 301 for visitors and search engines is in
+ * nginx.conf.template; tools/release/redirects.test.mjs keeps the two in step.
+ * Targets are absolute, per language: a relative target is resolved one way by
+ * the browser router and another by the prerender, and one of them ends on a
+ * page that does not exist.
+ */
+const RETIRED_PROJECTS: Readonly<Record<string, string>> = {
+  'sbc-commercial-office': 'SBC',
+  'diyari-irqah-residential': 'diyari-al-arid-residential',
+};
+const retiredProjects = (prefix: '' | '/ar'): Routes =>
+  Object.entries(RETIRED_PROJECTS).map(([from, to]) => ({
+    path: `projects/${from}`,
+    pathMatch: 'full',
+    redirectTo: `${prefix}/projects/${to}`,
+  }));
+
 const publicPages: Routes = [
   {
     path: '',
@@ -34,11 +53,6 @@ const publicPages: Routes = [
     path: 'projects',
     loadComponent: () =>
       import('./pages/projects/projects').then((m) => m.Projects),
-  },
-  {
-    path: 'projects/sbc-commercial-office',
-    pathMatch: 'full',
-    redirectTo: 'projects/SBC',
   },
   {
     // Sector collections (residential, hospitality, …); before :slug so
@@ -209,12 +223,12 @@ export const routes: Routes = [
     path: 'ar',
     component: MainLayout,
     canActivate: [langGuard('ar')],
-    children: publicPages,
+    children: [...retiredProjects('/ar'), ...publicPages],
   },
   {
     path: '',
     component: MainLayout,
     canActivate: [langGuard('en')],
-    children: publicPages,
+    children: [...retiredProjects(''), ...publicPages],
   },
 ];

@@ -83,6 +83,57 @@ describe('planner', () => {
     expect(p.action.kind).toBe('prepare');
   });
 
+  describe('a project whose name changed (Diyari: Irqah -> Al Arid), whichever of the folder and the record is renamed first', () => {
+    const OLD = 'diyari-irqah-residential';
+    const NEW = 'diyari-al-arid-residential';
+    const site = (slug: string): SiteProject => ({ id: 'p-diyari', slug, no: '18', updatedAt: new Date('2027-01-01') });
+    const others = [madinah, sbc, live];
+    const drive = (slug: string) => folder(`18_${slug}`, undefined, 'F-diyari');
+
+    it.each([
+      ['old folder, old record', OLD, OLD, 'slug'],
+      ['new folder, new record', NEW, NEW, 'slug'],
+      ['record renamed first (folder still old)', OLD, NEW, 'number 18'],
+      ['folder renamed first (record still old)', NEW, OLD, 'number 18'],
+    ])('first sight, %s: linked to the one project, nothing created', (_case, folderSlug, recordSlug, how) => {
+      const p = plan({ folders: [drive(folderSlug)], items: [], projects: [...others, site(recordSlug)] });
+      expect(p.folders).toHaveLength(1);
+      expect(p.folders[0].action).toEqual({ kind: 'link', project: site(recordSlug), how });
+      expect(p.missing).toEqual([]);
+    });
+
+    it.each([
+      ['nothing renamed', OLD, OLD],
+      ['record renamed', OLD, NEW],
+      ['folder renamed', NEW, OLD],
+      ['both renamed', NEW, NEW],
+    ])('already linked, %s: stays on the same project by folder ID and project ID', (_case, folderSlug, recordSlug) => {
+      const f = drive(OLD);
+      const linked: KnownItem = { sourceFolderId: f.id, slug: OLD, mode: 'linked', state: 'linked', sourceHash: sourceHash(f.name, orderImages(f.files)), projectId: 'p-diyari', attempts: 0 };
+      const p = plan({ folders: [drive(folderSlug)], items: [linked], projects: [...others, site(recordSlug)] });
+      const action = p.folders[0].action;
+      // A renamed folder is re-read (its images), for the same project; never a new page, never another project.
+      expect(action).toEqual(folderSlug === OLD ? { kind: 'unchanged' } : { kind: 'prepare', reason: 'source-changed', project: site(recordSlug) });
+      expect(p.missing).toEqual([]);
+    });
+
+    it('a second folder for the same project is held for review, never linked or published', () => {
+      const f = drive(OLD);
+      const linked: KnownItem = { sourceFolderId: f.id, slug: OLD, mode: 'linked', state: 'linked', sourceHash: 'h', projectId: 'p-diyari', attempts: 0 };
+      const copy = folder(`18_${NEW}`, undefined, 'F-copy');
+      for (const recordSlug of [OLD, NEW])
+        expect(plan({ folders: [copy], items: [linked], projects: [...others, site(recordSlug)] }).folders[0].action).toMatchObject({ kind: 'review' });
+    });
+
+    it('UNSUPPORTED order, documented: if two site projects shared number 18, a folder whose name matches neither slug would be treated as new', () => {
+      const twin: SiteProject = { id: 'p-twin', slug: 'another-project', no: '18', updatedAt: new Date('2027-01-01') };
+      const ambiguous = plan({ folders: [drive(NEW)], items: [], projects: [site(OLD), twin] }).folders[0].action;
+      expect(ambiguous).toEqual({ kind: 'prepare', reason: 'new' });
+      // With the record renamed first the slug matches, so the number is never consulted.
+      expect(plan({ folders: [drive(NEW)], items: [], projects: [site(NEW), twin] }).folders[0].action).toEqual({ kind: 'link', project: site(NEW), how: 'slug' });
+    });
+  });
+
   it('does not recreate a project deleted from the site', () => {
     expect(act([known({ projectId: 'deleted' })], [])).toMatchObject({ kind: 'review' });
   });
