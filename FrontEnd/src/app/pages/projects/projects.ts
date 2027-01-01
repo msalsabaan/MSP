@@ -1,273 +1,467 @@
-import { publishedSectorPages } from '../../core/data/sector-pages';
-import { Cta } from '../home/sections/cta/cta';
-import { Component, inject, signal, computed, ChangeDetectionStrategy } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { Container } from '../../shared/ui/container/container';
-import { ScrollReveal } from '../../shared/directives/scroll-reveal.directive';
-import { TranslationService } from '../../core/services/translation.service';
-import { SeoService } from '../../core/services/seo.service';
-import { PublicContentService } from '../../core/services/public-content.service';
-import { AssetPipe } from '../../shared/pipes/asset.pipe';
 import { Project } from '../../core/data/projects';
-import { DESIGN_CATEGORIES, SECTORS, Term, label } from '../../core/data/taxonomy';
-import { countsFor, filterProjects, sectorsOf } from '../../core/data/project-filter';
+import { publishedSectorPages } from '../../core/data/sector-pages';
+import { ApiService } from '../../core/services/api.service';
+import { SeoService } from '../../core/services/seo.service';
+import { AssetPipe } from '../../shared/pipes/asset.pipe';
 import { LocPipe } from '../../shared/pipes/loc.pipe';
 import { SrcsetPipe } from '../../shared/pipes/srcset.pipe';
+import { Container } from '../../shared/ui/container/container';
+import { Cta } from '../home/sections/cta/cta';
+import { PortfolioFilters } from './portfolio-filters';
+import { COPY, L, PortfolioItem, providePortfolio } from './portfolio-store';
+
+/** Rows of two, in the given order; an odd count leaves the last project alone. */
+export function pairs<T>(items: readonly T[]): T[][] {
+  const rows: T[][] = [];
+  for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
+  return rows;
+}
+
+/** The first gallery image that is not the cover: the second view shown on hover. */
+export function secondView(project: { cover: string; gallery?: readonly string[] }): string | null {
+  return project.gallery?.find((src) => !!src && src !== project.cover) ?? null;
+}
+
+const SIZES = '(min-width: 1200px) 680px, (min-width: 768px) 56vw, 92vw';
 
 /**
- * Works index — a two-level filter over a uniform grid.
- *
- * The top row is the design field, the second the sector; picking one from each
- * intersects them. Both rows list the whole taxonomy so the page reads the same
- * every visit, with chips that would empty the grid dimmed rather than hidden.
+ * Projects index: heading, filters, then every project in the office's display
+ * order, two to a row. Both buildings of a row stand at one height and each
+ * takes a share of the row equal to its own proportion, so neither is cropped.
+ * A project is an image, its name, a quiet line of facts and one sentence.
  */
 @Component({
   selector: 'app-projects',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Cta, RouterLink, Container, ScrollReveal, AssetPipe, LocPipe, SrcsetPipe],
+  imports: [NgTemplateOutlet, RouterLink, Container, Cta, PortfolioFilters, AssetPipe, LocPipe, SrcsetPipe],
   template: `
-    <!-- Page header -->
-    <section class="border-b border-hairline bg-bg pt-16 pb-12 sm:pt-20">
-      <app-container>
-        <div class="flex items-center gap-5 font-mono text-xs uppercase tracking-[0.18em] text-muted">
-          <span class="text-accent">{{ i18n.pick(t.eyebrow) }}</span>
-          <span class="h-px flex-1 bg-hairline"></span>
-          <span dir="ltr">{{ filtered().length }} / {{ projects().length }}</span>
-        </div>
-        <h1
-          appScrollReveal
-          revealType="line"
-          class="mt-8 max-w-4xl t-display font-display font-medium tracking-[-0.035em] text-ink"
-        >
-          {{ i18n.pick(t.title) }}
-        </h1>
-        <p appScrollReveal [revealDelay]="120" class="mt-6 max-w-xl text-lg leading-relaxed text-muted">
-          {{ i18n.pick(t.intro) }}
-        </p>
-        @if (sectorPages().length) {
-          <nav class="mt-8 flex flex-wrap items-center gap-3" [attr.aria-label]="i18n.pick(t.bySector)">
-            <span class="font-mono text-xs uppercase tracking-[0.12em] text-muted">{{ i18n.pick(t.bySector) }}</span>
-            @for (sp of sectorPages(); track sp.slug) {
-              <a
-                [routerLink]="['/projects', 'sector', sp.slug] | loc"
-                class="border border-hairline px-3 py-1.5 font-mono text-xs uppercase tracking-[0.1em] text-ink transition-colors hover:border-ink hover:text-accent"
-              >
-                {{ i18n.pick(sp.title) }}
-              </a>
+    <ng-template #card let-item let-eager="eager">
+      <article class="c" (pointerenter)="arm(item, $event)">
+        <div class="c-frame" [style.aspect-ratio]="item.ratio">
+          @if (item.project.cover) {
+            <img
+              class="c-img"
+              [attr.srcset]="item.project.cover | srcset"
+              [attr.sizes]="sizes"
+              [src]="item.project.cover | asset"
+              alt=""
+              decoding="async"
+              [attr.loading]="eager ? 'eager' : 'lazy'"
+              [attr.fetchpriority]="eager ? 'high' : null"
+            />
+            @if (seconds().get(item.project.slug); as src) {
+              <img
+                class="c-img c-img--second"
+                [attr.srcset]="src | srcset"
+                [attr.sizes]="sizes"
+                [src]="src | asset"
+                alt=""
+                decoding="async"
+                (load)="ready($event)"
+              />
             }
-          </nav>
-        }
-      </app-container>
-    </section>
-
-    <!-- Two-level filter: design field over sector -->
-    <section class="sticky top-20 z-30 border-b border-hairline bg-bg/90 py-5 backdrop-blur-md">
-      <app-container>
-        <!-- Row 1 — design field. Carries the visual weight of the two. -->
-        <div class="flex flex-wrap items-center gap-x-2 gap-y-2.5">
-          <button type="button" (click)="setCategory(null)" [class]="topChip(category() === null, true)">
-            {{ i18n.pick(t.all) }}
-          </button>
-          @for (term of designCategories; track term.key) {
-            <button
-              type="button"
-              [disabled]="categoryCount(term.key) === 0"
-              (click)="setCategory(term.key)"
-              [class]="topChip(category() === term.key, categoryCount(term.key) > 0)"
-            >
-              {{ i18n.pick(term) }}
-            </button>
+          } @else {
+            <span class="c-none">{{ s.i18n.pick(copy.noCover) }}</span>
           }
         </div>
-
-        <!-- Row 2 — sector. Quieter, and clearly subordinate to the row above. -->
-        <div class="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-hairline/70 pt-3">
-          <button type="button" (click)="setSector(null)" [class]="subChip(sector() === null, true)">
-            {{ i18n.pick(t.allSectors) }}
-          </button>
-          @for (term of sectors; track term.key) {
-            <button
-              type="button"
-              [disabled]="sectorCount(term.key) === 0"
-              (click)="setSector(term.key)"
-              [class]="subChip(sector() === term.key, sectorCount(term.key) > 0)"
-            >
-              {{ i18n.pick(term) }}
-            </button>
-          }
+        <div class="c-cap">
+          <h2 class="c-name">
+            <a [routerLink]="['/projects', item.project.slug] | loc" (focus)="arm(item)">{{ s.i18n.pick(item.name) }}</a>
+          </h2>
+          <p class="c-meta">{{ meta(item) }}</p>
+          <p class="c-sum">{{ s.i18n.pick(item.summary) }}</p>
         </div>
-      </app-container>
-    </section>
+      </article>
+    </ng-template>
 
-    <!-- Grid -->
-    <section class="py-16 sm:py-20">
-      <app-container>
-        @if (loading()) {
-          <div class="grid gap-x-8 gap-y-14 sm:grid-cols-2 lg:grid-cols-3">
-            @for (i of skeletons; track i) {
-              <div class="animate-pulse">
-                <div class="aspect-[4/3] bg-hairline/60"></div>
-                <div class="mt-5 h-6 w-2/3 bg-hairline/60"></div>
-                <div class="mt-3 h-3 w-1/3 bg-hairline/40"></div>
-              </div>
-            }
+    <div class="r">
+      <header class="r-head">
+        <app-container>
+          <div class="r-head-grid">
+            <h1 class="r-title">{{ s.i18n.pick(copy.title) }}</h1>
+            <p class="r-intro">{{ s.i18n.pick(copy.intro) }}</p>
           </div>
-        } @else {
-          <div class="grid gap-x-8 gap-y-14 sm:grid-cols-2 lg:grid-cols-3">
-            @for (project of filtered(); track project.slug) {
-              <a [routerLink]="['/projects', project.slug] | loc" class="group block">
-                <div appScrollReveal revealType="line" class="aspect-[4/3] overflow-hidden bg-hairline/40">
-                  @if (project.cover) {
-                    <img
-                      sizes="(min-width: 1200px) 357px, (min-width: 1024px) 30vw, (min-width: 640px) 46vw, 92vw"
-                      [attr.srcset]="project.cover | srcset"
-                      [src]="project.cover | asset"
-                      width="1200"
-                      height="900"
-                      [alt]="i18n.pick(project.title)"
-                      loading="lazy"
-                      decoding="async"
-                      class="h-full w-full object-cover transition-transform duration-[900ms] ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.05]"
-                    />
+          @if (sectorPages().length) {
+            <nav class="r-sectors" [attr.aria-label]="s.i18n.pick(bySector)">
+              <span class="r-sectors-label">{{ s.i18n.pick(bySector) }}</span>
+              @for (sp of sectorPages(); track sp.slug) {
+                <a [routerLink]="['/projects', 'sector', sp.slug] | loc">{{ s.i18n.pick(sp.title) }}</a>
+              }
+            </nav>
+          }
+          <app-portfolio-filters [store]="s" [counts]="false" />
+        </app-container>
+      </header>
+
+      <section class="r-body">
+        <app-container>
+          @if (s.loading()) {
+            <div class="sk-grid" aria-hidden="true">
+              @for (i of skeletons; track i) {
+                <div>
+                  <div class="c-frame" style="aspect-ratio: 3 / 2"></div>
+                  <div class="sk"></div>
+                </div>
+              }
+            </div>
+          } @else if (s.failed()) {
+            <p class="r-state" role="alert">
+              {{ s.i18n.pick(copy.failed) }}
+              <button type="button" class="r-link" (click)="s.retry()">{{ s.i18n.pick(copy.retry) }}</button>
+            </p>
+          } @else if (s.items().length === 0) {
+            <p class="r-state">
+              {{ s.i18n.pick(copy.empty) }}
+              <button type="button" class="r-link" (click)="s.clear()">{{ s.i18n.pick(copy.clear) }}</button>
+            </p>
+          } @else {
+            <div class="rows">
+              @for (row of rows(); track row[0].project.slug; let r = $index) {
+                <div class="row" [class.row--single]="row.length === 1">
+                  @for (item of row; track item.project.slug) {
+                    <div class="row-cell" [style.flex-grow]="item.ratio">
+                      <ng-container [ngTemplateOutlet]="card" [ngTemplateOutletContext]="{ $implicit: item, eager: r === 0 }" />
+                    </div>
                   }
                 </div>
-                <div class="mt-5 flex items-baseline justify-between gap-4">
-                  <h2
-                    class="font-display text-xl font-medium tracking-[-0.02em] text-ink transition-colors group-hover:text-accent sm:text-2xl"
-                  >
-                    <span class="font-mono text-xs align-top text-accent">{{ project.no }}&ensp;</span>
-                    {{ i18n.pick(project.title) }}
-                  </h2>
-                  @if (project.year) {
-                    <span data-project-year class="shrink-0 font-mono text-xs text-muted">{{ project.year }}</span>
-                  }
-                </div>
-                <p class="mt-2 font-mono text-xs uppercase tracking-[0.12em] text-muted">
-                  {{ i18n.pick(cardLabel(project)) }} · {{ i18n.pick(project.location) }}
-                </p>
-              </a>
-            }
-          </div>
-
-          @if (filtered().length === 0) {
-            <p class="py-16 text-center text-muted">{{ i18n.pick(t.empty) }}</p>
+              }
+            </div>
           }
-        }
-      </app-container>
-    </section>
+        </app-container>
+      </section>
 
-    <app-cta />
+      <app-cta />
+    </div>
+  `,
+  styles: `
+    :host {
+      display: block;
+    }
+    .r {
+      --r-meta: color-mix(in srgb, var(--ink) 64%, var(--bg));
+      --r-text: color-mix(in srgb, var(--ink) 76%, var(--bg));
+      --r-tint: color-mix(in srgb, var(--ink) 6%, var(--bg));
+      --r-gap: clamp(1.25rem, 2.4vw, 2rem);
+      --r-row: clamp(2.75rem, 5vw, 4.25rem);
+    }
+
+    /* ── Heading ─────────────────────────────────────────── */
+    .r-head {
+      padding-block: clamp(2.5rem, 6vw, 4.5rem) 0.75rem;
+    }
+    .r-head-grid {
+      display: grid;
+      gap: 0.75rem 3rem;
+      align-items: end;
+      margin-block-end: 0.875rem;
+      padding-block-end: clamp(1.5rem, 3vw, 2.25rem);
+      border-block-end: 1px solid var(--hairline);
+    }
+    @media (min-width: 768px) {
+      .r-head-grid {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 24rem);
+      }
+    }
+    .r-title {
+      margin: 0;
+      color: var(--ink);
+      font-family: var(--font-display);
+      font-size: clamp(2rem, 1.6rem + 1.6vw, 2.75rem);
+      font-weight: 500;
+      line-height: 1.1;
+      letter-spacing: -0.025em;
+    }
+    .r-intro {
+      margin: 0;
+      color: var(--r-text);
+      font-size: 1rem;
+      line-height: 1.6;
+    }
+
+    /* Links to the sector collections that have their own page. */
+    .r-sectors {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0.25rem 1.25rem;
+      margin-block-end: 0.5rem;
+      font-size: 0.875rem;
+      line-height: 1.6;
+    }
+    .r-sectors-label {
+      color: var(--r-meta);
+    }
+    .r-sectors a {
+      display: inline-block;
+      padding-block: 0.375rem;
+      color: var(--ink);
+      text-decoration: underline;
+      text-decoration-color: var(--hairline);
+      text-underline-offset: 0.3em;
+    }
+
+    .r-body {
+      padding-block: clamp(1.5rem, 3vw, 2.5rem) clamp(4rem, 8vw, 7rem);
+    }
+    .r-state {
+      margin: 0;
+      padding-block: 4rem;
+      color: var(--r-text);
+    }
+    .r-link {
+      margin-inline-start: 0.75rem;
+      padding: 0;
+      border: 0;
+      background: none;
+      font: inherit;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+    .r-link:focus-visible,
+    .r-sectors a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 4px;
+    }
+
+    /* ── Rows of two ─────────────────────────────────────── */
+    .rows {
+      display: grid;
+      gap: clamp(3rem, 6vw, 5rem);
+    }
+    .row {
+      display: flex;
+      flex-direction: column;
+      gap: var(--r-row);
+    }
+    .row-cell {
+      min-inline-size: 0;
+    }
+    @media (min-width: 768px) {
+      .row {
+        flex-direction: row;
+        align-items: flex-start;
+        gap: var(--r-gap);
+      }
+      .row-cell {
+        flex-basis: 0;
+        flex-shrink: 1;
+      }
+      .row--single .row-cell {
+        flex: none;
+        inline-size: min(100%, 44rem);
+      }
+    }
+
+    /* ── A project ───────────────────────────────────────── */
+    .c {
+      position: relative;
+      transition: opacity 420ms ease;
+      @starting-style {
+        opacity: 0;
+      }
+    }
+    .c-frame {
+      position: relative;
+      overflow: hidden;
+      background: var(--r-tint);
+    }
+    .c-img {
+      position: absolute;
+      inset: 0;
+      inline-size: 100%;
+      block-size: 100%;
+      object-fit: cover;
+    }
+    .c-none {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      color: var(--r-meta);
+    }
+    /* The name and its facts share one line; the sentence follows. */
+    .c-cap {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      column-gap: 1.5rem;
+      padding-block-start: 1rem;
+    }
+    .c-name {
+      margin: 0;
+      color: var(--ink);
+      font-family: var(--font-display);
+      font-size: 1.3125rem;
+      font-weight: 500;
+      line-height: 1.3;
+      letter-spacing: -0.015em;
+      text-wrap: balance;
+    }
+    .c-name a {
+      color: inherit;
+      text-decoration: none;
+      outline: none;
+    }
+    /* The whole project is the target; the link is named by the project alone. */
+    .c-name a::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+    }
+    .c:has(a:focus-visible) .c-frame {
+      outline: 2px solid var(--accent);
+      outline-offset: 4px;
+    }
+    .c-meta {
+      margin: 0.3rem 0 0;
+      color: var(--r-meta);
+      font-family: var(--font-mono);
+      font-size: 0.6875rem;
+      line-height: 1.6;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .c-sum {
+      flex-basis: 100%;
+      margin: 0.7rem 0 0;
+      max-inline-size: 34rem;
+      color: var(--r-text);
+      font-size: 0.9375rem;
+      line-height: 1.55;
+      text-wrap: pretty;
+    }
+
+    /* ── Hover and focus: the project's second view fades in ── */
+    .c-img--second {
+      opacity: 0;
+      transition: opacity 480ms ease;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .c {
+        transition: none;
+      }
+      .c-img--second {
+        transition: opacity 200ms ease;
+      }
+    }
+    .c:focus-within .c-img--second.is-ready {
+      opacity: 1;
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .c:hover .c-img--second.is-ready {
+        opacity: 1;
+      }
+    }
+
+    /* ── Loading ─────────────────────────────────────────── */
+    .sk-grid {
+      display: grid;
+      gap: var(--r-row) var(--r-gap);
+    }
+    @media (min-width: 768px) {
+      .sk-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+    .sk {
+      block-size: 0.875rem;
+      inline-size: 60%;
+      margin-block-start: 1rem;
+      background: var(--r-tint);
+    }
+
+    /* ── Arabic: its own sizes and leading, never tracked or capitalised ── */
+    :host-context(html[lang='ar']) {
+      .r-title,
+      .c-name {
+        letter-spacing: 0;
+      }
+      .r-title {
+        line-height: 1.35;
+      }
+      .r-intro {
+        font-size: 1.0625rem;
+        line-height: 1.85;
+      }
+      .r-sectors {
+        font-size: 0.9375rem;
+        line-height: 1.8;
+      }
+      .c-name {
+        line-height: 1.5;
+      }
+      .c-meta {
+        font-family: inherit;
+        font-size: 0.8125rem;
+        letter-spacing: 0;
+        text-transform: none;
+      }
+      .c-sum {
+        font-size: 1rem;
+        line-height: 1.8;
+      }
+    }
   `,
 })
 export class Projects {
-  protected readonly i18n = inject(TranslationService);
-  private readonly seo = inject(SeoService);
-  private readonly content = inject(PublicContentService);
+  protected readonly s = providePortfolio();
+  protected readonly copy = COPY;
+  protected readonly sizes = SIZES;
+  protected readonly skeletons = [0, 1, 2, 3];
+  protected readonly bySector: L = { en: 'Browse by sector', ar: 'تصفح حسب القطاع' };
 
-  protected readonly projects = signal<Project[]>([]);
+  protected readonly rows = computed(() => pairs(this.s.items()));
   /** Sector collections with enough projects to have their own page. */
-  protected readonly sectorPages = computed(() => publishedSectorPages(this.projects()));
-  protected readonly loading = signal(true);
-  protected readonly skeletons = [0, 1, 2, 3, 4, 5];
+  protected readonly sectorPages = computed(() => publishedSectorPages(this.s.all().map((item) => item.project)));
 
-  protected readonly designCategories = DESIGN_CATEGORIES;
-  protected readonly sectors = SECTORS;
-
-  protected readonly category = signal<string | null>(null);
-  protected readonly sector = signal<string | null>(null);
-
-  /** Both axes at once: a project must satisfy every active one. */
-  protected readonly filtered = computed(() =>
-    filterProjects(this.projects(), this.category(), this.sector()),
-  );
-
-  // Each row is counted against the OTHER row's selection, so a chip is dimmed
-  // exactly when clicking it would leave the visitor with an empty grid.
-  private readonly categoryCounts = computed(() =>
-    countsFor(this.projects(), 'category', DESIGN_CATEGORIES, this.sector()),
-  );
-  private readonly sectorCounts = computed(() =>
-    countsFor(this.projects(), 'sector', SECTORS, this.category()),
-  );
-
-  protected categoryCount(key: string): number {
-    return this.categoryCounts().get(key) ?? 0;
-  }
-
-  protected sectorCount(key: string): number {
-    return this.sectorCounts().get(key) ?? 0;
-  }
-
-  /** Cards name the first sector. The legacy label is a display-only
-   *  fallback for a record nobody has classified yet — it filters nothing. */
-  protected cardLabel(project: Project): Term {
-    const [first] = sectorsOf(project);
-    return first ? label(SECTORS, first) : project.typology;
-  }
-
-  protected readonly t = {
-    bySector: { en: 'Browse by sector', ar: 'تصفح حسب القطاع' },
-    eyebrow: { en: 'Works', ar: 'الأعمال' },
-    title: { en: 'Selected works.', ar: 'أعمال مختارة.' },
-    intro: {
-      en: 'A selection of residential, hospitality and commercial work — villas and compounds, a hotel and serviced apartments, offices and commercial-residential buildings — showing how our disciplines come together in practice.',
-      ar: 'مختارات من مشاريعنا السكنية والتجارية ومشاريع الضيافة، من الفلل والمجمّعات السكنية إلى فندق وشقق فندقية ومبانٍ مكتبية وتجارية سكنية، تعكس كيف تتكامل تخصّصاتنا في الممارسة.',
-    },
-    all: { en: 'All', ar: 'الكل' },
-    allSectors: { en: 'All sectors', ar: 'كل القطاعات' },
-    empty: { en: 'No projects in this category yet.', ar: 'لا توجد مشاريع في هذه الفئة بعد.' },
-  };
+  private readonly api = inject(ApiService);
+  /** Projects whose second view has been asked for (pointer or keyboard reached them). */
+  private readonly asked = new Set<string>();
+  /** Second view per project, once known. The list payload carries no gallery, so it is looked up on demand. */
+  protected readonly seconds = signal<ReadonlyMap<string, string>>(new Map());
 
   constructor() {
-    this.seo.update({
-      title: this.i18n.pick({
+    inject(SeoService).update({
+      title: this.s.i18n.pick({
         en: 'Architecture & Engineering Projects in Saudi Arabia',
         ar: 'مشاريع معمارية وهندسية في السعودية',
       }),
-      description: this.i18n.pick({
+      description: this.s.i18n.pick({
         en: 'Residential, hospitality and commercial projects by MSP in Riyadh and Madinah: villas and compounds, a hotel, serviced apartments and office buildings.',
         ar: 'مشاريع MSP السكنية والتجارية ومشاريع الضيافة في الرياض والمدينة المنورة: فلل ومجمعات سكنية وفندق وشقق فندقية ومبانٍ مكتبية.',
       }),
       type: 'CollectionPage',
     });
+  }
 
-    this.content.projects().subscribe({
-      next: (list) => {
-        this.projects.set(list);
-        this.loading.set(false);
+  /** The second view is fetched only for a project someone actually points at or tabs to. */
+  protected arm(item: PortfolioItem, event?: Event): void {
+    if (event instanceof PointerEvent && event.pointerType !== 'mouse') return;
+    const slug = item.project.slug;
+    if (this.asked.has(slug)) return;
+    this.asked.add(slug);
+    this.api.get<{ data: Project }>(`projects/slug/${encodeURIComponent(slug)}`).subscribe({
+      next: ({ data }) => {
+        const src = secondView(data);
+        if (src) this.seconds.update((map) => new Map(map).set(slug, src));
       },
-      error: () => this.loading.set(false),
+      // No second view is not an error worth showing: the cover simply stays.
+      error: () => undefined,
     });
   }
 
-  /** Changing one row clears the other only if the pair would show nothing. */
-  protected setCategory(key: string | null): void {
-    this.category.set(key);
-    const sector = this.sector();
-    if (sector !== null && this.sectorCount(sector) === 0) this.sector.set(null);
+  protected ready(event: Event): void {
+    if (event.target instanceof HTMLElement) event.target.classList.add('is-ready');
   }
 
-  protected setSector(key: string | null): void {
-    this.sector.set(key);
-    const category = this.category();
-    if (category !== null && this.categoryCount(category) === 0) this.category.set(null);
-  }
-
-  /** Top row: bigger type, and the active one goes solid dark. */
-  protected topChip(active: boolean, enabled: boolean): string {
-    const base =
-      'rounded-full border px-4 py-2 text-sm font-medium tracking-[0.02em] transition-colors sm:px-5 sm:text-base';
-    if (active) return `${base} border-ink bg-ink text-bg`;
-    if (!enabled) return `${base} cursor-not-allowed border-hairline/60 text-muted/40`;
-    return `${base} border-hairline text-ink hover:border-ink hover:bg-ink/5`;
-  }
-
-  /** Second row: the quieter mono chip the page already used. */
-  protected subChip(active: boolean, enabled: boolean): string {
-    const base =
-      'rounded-full border px-3 py-1.5 font-mono text-[0.7rem] uppercase tracking-[0.1em] transition-colors sm:text-xs';
-    if (active) return `${base} border-ink bg-ink text-bg`;
-    if (!enabled) return `${base} cursor-not-allowed border-hairline/60 text-muted/40`;
-    return `${base} border-hairline text-muted hover:border-ink hover:text-ink`;
+  /** "Residential · Al Munsiyah, Riyadh · 2024" — what it is, where, when. */
+  protected meta(item: PortfolioItem): string {
+    const pick = (value: L) => this.s.i18n.pick(value);
+    return [pick(item.sector), pick(item.place), item.project.year].filter(Boolean).join(' · ');
   }
 }
