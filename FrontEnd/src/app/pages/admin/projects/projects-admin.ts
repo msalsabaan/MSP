@@ -1,10 +1,12 @@
-import { Component, inject, signal, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, ElementRef, inject, signal, viewChild, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AdminApi } from '../../../core/services/admin-api.service';
 import { Button } from '../../../shared/ui/button/button';
 import { ImageUploadField } from '../../../shared/ui/image-upload/image-upload';
 import { DESIGN_CATEGORIES, DISCIPLINES, SECTORS, Term } from '../../../core/data/taxonomy';
 import { projectSeoChecks } from './project-seo-checks';
+import { parseDisplayOrder } from './display-order';
+import { OrderReviewPanel } from './order-review-panel';
 
 interface L { en: string; ar: string; }
 interface Spec { label: L; value: L; }
@@ -26,8 +28,20 @@ interface Project {
   specs: Spec[];
   services: L[];
   featured: boolean;
+  /** Position on the public Projects page, lowest first. Not the project No. */
+  sortOrder: number;
+  /** Arrived from project sync; shown after every placed project until the office places it. */
+  curationPending?: boolean;
+  curationRatings?: { visual?: number | null; significance?: number | null; strategic?: number | null } | null;
+  /** Preliminary ratings with their reasons. Read-only here: the server ignores it on save. */
+  curationSuggested?: Partial<Record<RatingKey, { score: number; reason: string }>> | null;
+  /** What portfolio cards show instead of the title and the summary, when written. */
+  cardTitle?: L | null;
+  cardSummary?: L | null;
   status: 'draft' | 'published';
 }
+
+type RatingKey = 'visual' | 'significance' | 'strategic';
 
 function blank(): Project {
   return {
@@ -38,7 +52,7 @@ function blank(): Project {
     gallery: [],
     summary: { en: '', ar: '' },
     description: [], specs: [], services: [],
-    featured: false, status: 'published',
+    featured: false, sortOrder: 0, status: 'published',
   };
 }
 
@@ -49,7 +63,7 @@ function blank(): Project {
 @Component({
   selector: 'app-admin-projects',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, Button, ImageUploadField],
+  imports: [FormsModule, Button, ImageUploadField, OrderReviewPanel],
   template: `
     <header class="flex items-end justify-between">
       <div>
@@ -59,16 +73,22 @@ function blank(): Project {
       <app-button type="button" (click)="openCreate()">New project</app-button>
     </header>
 
+    <app-order-review-panel #orderReview (applied)="reload()" />
+
     @if (loading()) {
       <p class="mt-10 text-muted">Loading…</p>
     } @else {
       <ul class="mt-8 divide-y divide-hairline border-y border-hairline">
         @for (p of items(); track p.id) {
           <li class="flex flex-wrap items-center gap-3 py-4">
+            <span class="font-mono text-xs text-muted" title="Display order on the Projects page">Order {{ p.sortOrder }}</span>
             <span class="font-mono text-xs text-muted">{{ p.no }}</span>
             <span class="font-display text-lg text-ink">{{ p.title.en }}</span>
             <span class="font-mono text-xs uppercase tracking-[0.12em] text-muted">{{ p.typology.en }}</span>
             @if (p.featured) { <span class="font-mono text-xs uppercase text-accent">Featured</span> }
+            @if (p.curationPending) {
+              <span class="font-mono text-xs uppercase text-accent" title="Shown after every placed project until it is given a place">Pending curation</span>
+            }
             <span class="font-mono text-xs uppercase"
               [class.text-accent]="p.status === 'published'"
               [class.text-muted]="p.status !== 'published'">{{ p.status }}</span>
@@ -96,6 +116,19 @@ function blank(): Project {
               <label class="block"><span class="lbl">No.</span>
                 <input [(ngModel)]="model().no" class="inp" /></label>
             </div>
+
+            <label class="block"><span class="lbl">Display order</span>
+              <input #orderInput type="number" step="1" inputmode="numeric" [(ngModel)]="model().sortOrder"
+                aria-describedby="display-order-hint display-order-error" [attr.aria-invalid]="orderError() ? 'true' : null"
+                (input)="clearOrderError()" class="inp" />
+              @if (orderError()) {
+                <span id="display-order-error" role="alert" class="mt-2 block text-xs text-red-600">{{ orderError() }}</span>
+              }
+              <span id="display-order-hint" class="mt-2 block text-xs text-muted">
+                Lower numbers show first on the Projects page, with or without a filter.
+                Projects sharing a number show newest first. The No. above is not changed.
+              </span>
+            </label>
 
             <div class="grid grid-cols-2 gap-3">
               <label class="block"><span class="lbl">Title (EN)</span>
@@ -162,6 +195,25 @@ function blank(): Project {
               <textarea [(ngModel)]="model().summary.en" rows="2" class="inp"></textarea></label>
             <label class="block"><span class="lbl">Summary (AR)</span>
               <textarea [(ngModel)]="model().summary.ar" rows="2" dir="rtl" class="inp"></textarea></label>
+            <p class="text-xs text-muted">The summary is the search description of the project page (70–160 characters). Portfolio cards have their own text below.</p>
+
+            <fieldset class="border-t border-hairline pt-5" data-card-text>
+              <legend class="text-sm text-ink">Portfolio card</legend>
+              <p class="mt-1 text-xs text-muted">
+                What the Projects page shows under the image. Leave a box empty and the card uses the title or the summary instead.
+                The line under the name (sector, location, year) comes from those fields, not from this text.
+              </p>
+              <div class="mt-3 space-y-4">
+                <label class="block"><span class="lbl">Card name (EN)</span>
+                  <input class="inp" maxlength="60" [ngModel]="card('cardTitle', 'en')" (ngModelChange)="setCard('cardTitle', 'en', $event)" data-card="cardTitle.en" /></label>
+                <label class="block"><span class="lbl">Card name (AR)</span>
+                  <input class="inp" maxlength="60" dir="rtl" [ngModel]="card('cardTitle', 'ar')" (ngModelChange)="setCard('cardTitle', 'ar', $event)" data-card="cardTitle.ar" /></label>
+                <label class="block"><span class="lbl">Card description (EN)</span>
+                  <textarea class="inp" rows="2" maxlength="160" [ngModel]="card('cardSummary', 'en')" (ngModelChange)="setCard('cardSummary', 'en', $event)" data-card="cardSummary.en"></textarea></label>
+                <label class="block"><span class="lbl">Card description (AR)</span>
+                  <textarea class="inp" rows="2" maxlength="160" dir="rtl" [ngModel]="card('cardSummary', 'ar')" (ngModelChange)="setCard('cardSummary', 'ar', $event)" data-card="cardSummary.ar"></textarea></label>
+              </div>
+            </fieldset>
 
             <!-- Gallery -->
             <div class="border-t border-hairline pt-5">
@@ -249,10 +301,57 @@ function blank(): Project {
               }
             </div>
 
+            <fieldset class="border-t border-hairline pt-5">
+              <legend class="text-sm text-ink">Office ratings</legend>
+              <p class="mt-1 text-xs text-muted">
+                Read by the weekly ordering assessment. Never shown on the website. Leave "Not rated" where you have no view.
+              </p>
+              <div class="mt-3 flex flex-wrap gap-6">
+                @for (c of ratingFields; track c.key) {
+                  <label class="flex items-center gap-2 text-sm text-ink">
+                    {{ c.label }}
+                    <select class="border border-hairline bg-bg px-2 py-1" [ngModel]="rating(c.key)" (ngModelChange)="setRating(c.key, $event)" [attr.data-rating]="c.key">
+                      <option [ngValue]="null">Not rated</option>
+                      @for (n of [1, 2, 3, 4, 5]; track n) {
+                        <option [ngValue]="n">{{ n }}</option>
+                      }
+                    </select>
+                  </label>
+                }
+              </div>
+              @if (model().curationSuggested; as suggested) {
+                <div class="mt-4 border border-hairline p-3" data-suggested>
+                  <p class="text-xs text-muted">
+                    Preliminary ratings, AI-assisted, from this project's images and record. They are a starting point, not a decision:
+                    the assessment ignores them until you choose values above and save.
+                  </p>
+                  <ul class="mt-2 space-y-1 text-sm text-ink">
+                    @for (c of ratingFields; track c.key) {
+                      @if (suggested[c.key]; as s) {
+                        <li><span class="font-mono">{{ c.label }}: {{ s.score }}</span> — {{ s.reason }}</li>
+                      }
+                    }
+                  </ul>
+                  <button type="button" class="mt-3 border border-hairline px-3 py-1.5 text-sm text-ink" (click)="useSuggested()" [disabled]="!hasUnratedSuggestion()" data-use-suggested>
+                    Fill the unrated ones with these
+                  </button>
+                  @if (!hasUnratedSuggestion()) {
+                    <span class="ms-2 text-xs text-muted">Every suggested criterion already has your rating.</span>
+                  }
+                </div>
+              }
+            </fieldset>
+
             <div class="flex items-center gap-6 border-t border-hairline pt-5">
               <label class="flex items-center gap-2 text-sm text-ink">
                 <input type="checkbox" [(ngModel)]="model().featured" /> Featured
               </label>
+              @if (model().curationPending) {
+                <label class="flex items-center gap-2 text-sm text-ink">
+                  <input type="checkbox" [(ngModel)]="model().curationPending" /> Pending curation
+                  <span class="text-xs text-muted">(untick once the display order above is the place you want)</span>
+                </label>
+              }
               <label class="flex items-center gap-2 text-sm text-ink">
                 Status
                 <select [(ngModel)]="model().status" class="border border-hairline bg-bg px-2 py-1">
@@ -310,7 +409,48 @@ export class AdminProjects implements OnInit {
   protected readonly error = signal<string | null>(null);
   protected readonly model = signal<Project>(blank());
 
+  protected readonly ratingFields = [
+    { key: 'visual', label: 'Visual quality' },
+    { key: 'significance', label: 'Architectural significance' },
+    { key: 'strategic', label: 'Strategic relevance' },
+  ] as const;
+  protected rating(key: RatingKey): number | null {
+    return this.model().curationRatings?.[key] ?? null;
+  }
+  /** Keeps only the criteria that have a value; none left means "not rated" (null). */
+  protected setRating(key: RatingKey, value: number | null): void {
+    const next = { ...(this.model().curationRatings ?? {}), [key]: value };
+    const kept = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== null && v !== undefined));
+    this.model.update((m) => ({ ...m, curationRatings: Object.keys(kept).length ? kept : null }));
+  }
+
+  protected hasUnratedSuggestion(): boolean {
+    const suggested = this.model().curationSuggested ?? {};
+    return this.ratingFields.some((c) => suggested[c.key] && this.rating(c.key) === null);
+  }
+  /** Copies suggested scores into the criteria the office has not rated. A rating already chosen is never replaced. Nothing is stored until Save. */
+  protected useSuggested(): void {
+    const suggested = this.model().curationSuggested ?? {};
+    for (const c of this.ratingFields) {
+      const s = suggested[c.key];
+      if (s && this.rating(c.key) === null) this.setRating(c.key, s.score);
+    }
+  }
+
+  protected card(field: 'cardTitle' | 'cardSummary', lang: 'en' | 'ar'): string {
+    return this.model()[field]?.[lang] ?? '';
+  }
+  /** Both languages empty means "no card text": stored as null so the card falls back to the title or summary. */
+  protected setCard(field: 'cardTitle' | 'cardSummary', lang: 'en' | 'ar', value: string): void {
+    const next = { en: this.card(field, 'en'), ar: this.card(field, 'ar'), [lang]: value ?? '' };
+    this.model.update((m) => ({ ...m, [field]: next.en.trim() || next.ar.trim() ? next : null }));
+  }
+
+  private readonly orderReview = viewChild<OrderReviewPanel>('orderReview');
+
   ngOnInit(): void { this.load(); }
+
+  protected reload(): void { this.load(); }
 
   private load(): void {
     this.loading.set(true);
@@ -367,7 +507,7 @@ export class AdminProjects implements OnInit {
       : `${base} border-hairline text-muted`;
   }
 
-  protected openCreate(): void { this.model.set(blank()); this.error.set(null); this.editing.set(true); }
+  protected openCreate(): void { this.model.set(blank()); this.error.set(null); this.orderError.set(null); this.editing.set(true); }
   protected edit(p: Project): void {
     // Normalise: older/partial records may lack the rich array fields.
     const full: Project = {
@@ -386,12 +526,13 @@ export class AdminProjects implements OnInit {
     };
     this.model.set(full);
     this.error.set(null);
+    this.orderError.set(null);
     this.editing.set(true);
   }
   // A method, not a computed: the form edits the model object in place.
   protected seoChecks() { return projectSeoChecks(this.model()); }
   protected passed(checks: { ok: boolean }[]): number { return checks.filter((c) => c.ok).length; }
-  protected cancel(): void { this.editing.set(false); }
+  protected cancel(): void { this.editing.set(false); this.orderError.set(null); this.error.set(null); }
 
   // Repeating-row editors. New array references so the @for re-renders.
   protected addGalleryImage(): void { this.model.update((m) => ({ ...m, gallery: [...m.gallery, ''] })); }
@@ -403,15 +544,38 @@ export class AdminProjects implements OnInit {
   protected addSpec(): void { this.model.update((m) => ({ ...m, specs: [...m.specs, { label: { en: '', ar: '' }, value: { en: '', ar: '' } }] })); }
   protected removeSpec(i: number): void { this.model.update((m) => ({ ...m, specs: m.specs.filter((_, idx) => idx !== i) })); }
 
+  private readonly orderInput = viewChild<ElementRef<HTMLInputElement>>('orderInput');
+  protected readonly orderError = signal<string | null>(null);
+  /** Correcting the field removes its own message, and the page-level copy of it, but no other error. */
+  protected clearOrderError(): void {
+    if (this.error() !== null && this.error() === this.orderError()) this.error.set(null);
+    this.orderError.set(null);
+  }
+
   protected save(): void {
+    // A half-typed number ("1e", "-") reaches the model as empty; the browser
+    // knows it is malformed. Only a field the editor really left empty means 0.
+    const input = this.orderInput()?.nativeElement;
+    const sortOrder = input?.validity.badInput ? null : parseDisplayOrder(this.model().sortOrder);
+    if (sortOrder === null) {
+      const message = 'Display order must be a whole number, for example 1, 2 or 10.';
+      this.orderError.set(message);
+      this.error.set(message);
+      input?.scrollIntoView({ block: 'center' });
+      input?.focus({ preventScroll: true });
+      return;
+    }
+    this.orderError.set(null);
     this.saving.set(true);
     this.error.set(null);
-    const body = this.model();
+    // The suggestions are the server's to keep; the form only reads them.
+    const { curationSuggested: _suggested, ...model } = this.model();
+    const body = { ...model, sortOrder };
     const req = body.id
       ? this.admin.update<Project>(this.path, body.id, body)
       : this.admin.create<Project>(this.path, body);
     req.subscribe({
-      next: () => { this.saving.set(false); this.editing.set(false); this.load(); },
+      next: () => { this.saving.set(false); this.editing.set(false); this.load(); this.orderReview()?.load(); },
       error: (err) => {
         this.saving.set(false);
         const msg = err?.error?.message;

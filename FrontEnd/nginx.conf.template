@@ -68,6 +68,12 @@ server {
   location ~ ^/(ar/)?projects/sbc-commercial-office$ {
     return 301 /$1projects/SBC;
   }
+  # Diyari: the project is in Al Arid, not Irqah (owner, 2027-01-01). Release
+  # order matters: the CMS record gets the new slug first, this ships right
+  # after (docs/runbooks/project-slug-change.md).
+  location ~ ^/(ar/)?projects/diyari-irqah-residential$ {
+    return 301 /$1projects/diyari-al-arid-residential;
+  }
 
   # Placeholder content that is still published in the CMS but excluded from
   # the site (src/app/core/data/excluded-content.ts): a real 404, so search

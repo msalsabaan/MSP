@@ -37,6 +37,9 @@ export interface Project {
   cover: string;
   gallery: readonly string[];
   summary: L;
+  /** The name and the sentence portfolio cards show, when the office has written them. */
+  cardTitle?: L | null;
+  cardSummary?: L | null;
   description: readonly L[];
   specs: readonly ProjectSpec[];
   /** Legacy free-text scope list, superseded by `disciplines`. */

@@ -7,10 +7,19 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  Max,
+  Min,
   ValidateNested,
 } from 'class-validator';
 import { Localized } from '../../../common/types/localized.type';
 import { ProjectStatus } from '../entities/project.entity';
+
+/** Office ratings, whole numbers 1–5. A missing or null value means "not rated". */
+export class CurationRatingsDto {
+  @ApiProperty() @IsOptional() @IsInt() @Min(1) @Max(5) visual?: number | null;
+  @ApiProperty() @IsOptional() @IsInt() @Min(1) @Max(5) significance?: number | null;
+  @ApiProperty() @IsOptional() @IsInt() @Min(1) @Max(5) strategic?: number | null;
+}
 
 class TypologyDto {
   @ApiProperty() @IsString() key: string;
@@ -76,4 +85,17 @@ export class CreateProjectDto {
   @ApiProperty({ enum: ProjectStatus }) @IsOptional() @IsEnum(ProjectStatus) status?: ProjectStatus;
   @ApiProperty() @IsOptional() @IsBoolean() featured?: boolean;
   @ApiProperty() @IsOptional() @IsInt() sortOrder?: number;
+  @ApiProperty() @IsOptional() @IsBoolean() curationPending?: boolean;
+
+  @ApiProperty({ type: Localized })
+  @IsOptional() @ValidateNested() @Type(() => Localized)
+  cardTitle?: Localized | null;
+
+  @ApiProperty({ type: Localized })
+  @IsOptional() @ValidateNested() @Type(() => Localized)
+  cardSummary?: Localized | null;
+
+  @ApiProperty({ type: CurationRatingsDto })
+  @IsOptional() @ValidateNested() @Type(() => CurationRatingsDto)
+  curationRatings?: CurationRatingsDto | null;
 }

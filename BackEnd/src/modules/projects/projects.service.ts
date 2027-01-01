@@ -7,6 +7,12 @@ import { QueryProjectDto } from './dto/query-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { Project, ProjectStatus } from './entities/project.entity';
 
+/** The curation state, the office's ratings and the suggestions made to it are office business: visitors get the project without them. */
+export function forVisitors(project: Project): Project {
+  const { curationPending: _pending, curationRatings: _ratings, curationSuggested: _suggested, ...rest } = project;
+  return rest as Project;
+}
+
 @Injectable()
 export class ProjectsService {
   constructor(
@@ -33,11 +39,12 @@ export class ProjectsService {
       );
     }
 
-    qb.orderBy('p.sortOrder', 'ASC').addOrderBy('p.createdAt', 'DESC');
+    // A project still pending curation comes after every placed one, whatever its number.
+    qb.orderBy('p.curationPending', 'ASC').addOrderBy('p.sortOrder', 'ASC').addOrderBy('p.createdAt', 'DESC');
     qb.skip((page - 1) * pageSize).take(pageSize);
 
     const [data, total] = await qb.getManyAndCount();
-    return paginate(data, total, page, pageSize);
+    return paginate(preview ? data : data.map(forVisitors), total, page, pageSize);
   }
 
   async findBySlug(slug: string, preview = false): Promise<Project> {
@@ -45,7 +52,7 @@ export class ProjectsService {
       where: preview ? { slug } : { slug, status: ProjectStatus.Published },
     });
     if (!project) throw new NotFoundException('Project not found');
-    return project;
+    return preview ? project : forVisitors(project);
   }
 
   async findOne(id: string, preview = false): Promise<Project> {
@@ -53,7 +60,7 @@ export class ProjectsService {
       where: preview ? { id } : { id, status: ProjectStatus.Published },
     });
     if (!project) throw new NotFoundException('Project not found');
-    return project;
+    return preview ? project : forVisitors(project);
   }
 
   create(dto: CreateProjectDto): Promise<Project> {

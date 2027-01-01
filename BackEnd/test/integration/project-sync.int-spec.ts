@@ -10,6 +10,7 @@ import sharp from 'sharp';
 import { DataSource, Repository } from 'typeorm';
 import configuration from '../../src/config/configuration';
 import { dataSourceOptions } from '../../src/database/data-source';
+import { ProjectSyncTables1793291187147 } from '../../src/database/migrations/1793291187147-ProjectSyncTables';
 import { Project, ProjectStatus } from '../../src/modules/projects/entities/project.entity';
 import { ProjectDraft } from '../../src/modules/project-sync/draft';
 import { mergeOutput } from '../../src/modules/project-sync/drafter';
@@ -110,7 +111,8 @@ describe('migration', () => {
     const before = await existingData(base);
     await base.destroy();
 
-    const ds = new DataSource({ ...dataSourceOptions, migrationsRun: false, synchronize: false } as never);
+    // This test is about the sync tables' own migration; later migrations have their own tests.
+    const ds = new DataSource({ ...dataSourceOptions, migrations: [ProjectSyncTables1793291187147], migrationsRun: false, synchronize: false } as never);
     await ds.initialize();
     expect(await ds.runMigrations({ transaction: 'each' })).toHaveLength(1);
     expect(await tables(ds)).toEqual(expect.arrayContaining(SYNC_TABLES));

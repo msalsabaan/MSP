@@ -6,6 +6,7 @@ import { existsSync, readFileSync, unlinkSync } from 'fs';
 import { createTransport } from 'nodemailer';
 import { basename, join, relative, resolve } from 'path';
 import { DataSource, LessThan, Repository } from 'typeorm';
+import { nextPendingOrder } from '../projects/curation/portfolio-order';
 import { Project, ProjectStatus } from '../projects/entities/project.entity';
 import { buildFields, diffFields, duplicateSummary, mergeGallery, ownedFields, SourceFields, TEXT_FIELDS } from './content';
 import { applyEdit, deriveFromFolder, DraftEdit, DraftImage, draftHash, emptyDraft, fallbackText, galleryOrder, ProjectDraft, readiness, suggest } from './draft';
@@ -827,7 +828,10 @@ export class ProjectSyncService implements OnApplicationBootstrap, OnApplication
         if (dup) warnings.push(`${dup} — two pages share a meta description; edit the summary in the admin`);
         // Re-check the slug at the last moment: never create a second record for it.
         if (await this.projects.findOneBy({ slug: fields.slug })) throw new Error(`Slug "${fields.slug}" was taken on the site meanwhile`);
-        saved = await this.projects.save(this.projects.create({ ...fields, status: ProjectStatus.Published, featured: false }));
+        // A new project is published as before, but it does not take the first
+        // place: it goes after every existing project and waits for the office to place it.
+        const sortOrder = nextPendingOrder(await this.projects.maximum('sortOrder'));
+        saved = await this.projects.save(this.projects.create({ ...fields, status: ProjectStatus.Published, featured: false, sortOrder, curationPending: true }));
         newWritten = this.pick(fields);
         item.previousSnapshot = null;
       } else {

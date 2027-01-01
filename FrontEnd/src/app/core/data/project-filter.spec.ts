@@ -55,6 +55,19 @@ describe('project-filter', () => {
     expect(result.map((p) => p.slug)).toEqual(['al-munisiyah', 'hotel', 'museum']);
   });
 
+  it('keeps the order it was given under every filter', () => {
+    // The API returns projects in the admin's display order; a filter may drop
+    // projects but must never reshuffle the ones that remain.
+    const ordered = [museum, munisiyah, hotel];
+    const slugs = (category: string | null, sector: string | null) =>
+      filterProjects(ordered, category, sector).map((p) => p.slug);
+
+    expect(slugs(null, null)).toEqual(['museum', 'al-munisiyah', 'hotel']);
+    expect(slugs('architecture', null)).toEqual(['museum', 'al-munisiyah']);
+    expect(slugs('interiors', null)).toEqual(['al-munisiyah', 'hotel']);
+    expect(slugs(null, 'residential')).toEqual(['al-munisiyah']);
+  });
+
   it('shows a project under each of its design categories, from one record', () => {
     const appearances = ['architecture', 'interiors', 'planning'].map(
       (key) => filterProjects(all, key, null).filter((p) => p === munisiyah).length,
